@@ -149,9 +149,7 @@ pub fn apply_snapshot_to_runtime(
         if let Some(hp) = noise.get("highPassEnabled").and_then(|v| v.as_bool()) {
             feed.set_high_pass_enabled(hp);
         }
-        if let Some(tone) = noise.get("voiceTone").and_then(|v| v.as_str()) {
-            feed.set_voice_tone(mic::VoiceTone::from_str(tone));
-        }
+        feed.set_eq_settings(mic::eq_from_noise_json(noise));
         if let Some(gate_en) = noise.get("noiseGateEnabled").and_then(|v| v.as_bool()) {
             feed.set_noise_gate_enabled(gate_en);
         }

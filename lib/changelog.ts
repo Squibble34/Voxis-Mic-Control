@@ -6,6 +6,26 @@ export type ChangelogEntry = {
   
   export const CHANGELOG: ChangelogEntry[] = [
     {
+      version: "2.2.0",
+      date: "Nov 30, 2026",
+      sections: [
+        {
+          label: "Added",
+          items: [
+            "3 band `Equalizer` in `Noise` with `Low`, `Mid`, and `High` sliders (-20 to +20 dB), an enable toggle, and double click band reset",
+            "`Mic on launch` setting in `Windows` to start muted, unmuted, or restore the last mute state",
+          ],
+        },
+        {
+          label: "Changed",
+          items: [
+            "`Natural`, `Warm`, and `Crisp` now act as clickable Eq presets that set the 3 band sliders.",
+            "Moved EQ processing after the noise gate so large boosts do not trip the gate threshold",
+          ],
+        },
+      ],
+    },
+    {
       version: "2.1.0",
       date: "Nov 22, 2026",
       sections: [

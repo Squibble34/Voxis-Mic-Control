@@ -62,6 +62,8 @@ export const DEFAULT_KEYBINDS_SETTINGS: KeybindsSettings = {
   openAppChord: ["Ctrl", "Alt", "A"],
 }
 
+export type StartupMicState = "muted" | "unmuted" | "last"
+
 export type WindowsSettings = {
   launchAtStartup: boolean
   startupState: "tray" | "visible" | "minimized"
@@ -69,6 +71,7 @@ export type WindowsSettings = {
   minimizeToTrayOnClose: boolean
   rememberWindowPosition: boolean
   alwaysOnTop: boolean
+  startupMicState: StartupMicState
 }
 
 export const DEFAULT_WINDOWS_SETTINGS: WindowsSettings = {
@@ -78,10 +81,23 @@ export const DEFAULT_WINDOWS_SETTINGS: WindowsSettings = {
   minimizeToTrayOnClose: true,
   rememberWindowPosition: true,
   alwaysOnTop: false,
+  startupMicState: "muted",
 }
 
 export type NoiseEngineId = "off" | "rnnoise" | "deepfilternet"
-export type VoiceToneId = "natural" | "warm" | "crisp"
+export type EqPresetId = "natural" | "warm" | "crisp"
+
+export type EqBandGains = {
+  eqLowDb: number
+  eqMidDb: number
+  eqHighDb: number
+}
+
+export const EQ_PRESETS: Record<EqPresetId, { label: string } & EqBandGains> = {
+  natural: { label: "Natural", eqLowDb: 0, eqMidDb: 0, eqHighDb: 0 },
+  warm: { label: "Warm", eqLowDb: 3.5, eqMidDb: 0, eqHighDb: 2 },
+  crisp: { label: "Crisp", eqLowDb: -2.5, eqMidDb: 0, eqHighDb: 3.5 },
+}
 
 export type NoiseSettings = {
   engine: NoiseEngineId
@@ -90,7 +106,10 @@ export type NoiseSettings = {
   autoSetDefaultMic: boolean
   volumeBoostEnabled: boolean
   highPassEnabled: boolean
-  voiceTone: VoiceToneId
+  eqEnabled: boolean
+  eqLowDb: number
+  eqMidDb: number
+  eqHighDb: number
   noiseGateEnabled: boolean
   noiseGateThreshold: number
   compressorEnabled: boolean
@@ -103,10 +122,40 @@ export const DEFAULT_NOISE_SETTINGS: NoiseSettings = {
   autoSetDefaultMic: true,
   volumeBoostEnabled: false,
   highPassEnabled: false,
-  voiceTone: "natural",
+  eqEnabled: true,
+  eqLowDb: 0,
+  eqMidDb: 0,
+  eqHighDb: 0,
   noiseGateEnabled: false,
   noiseGateThreshold: 6,
   compressorEnabled: false,
+}
+
+export function normalizeNoiseSettings(
+  raw?: (Partial<NoiseSettings> & { voiceTone?: string }) | null,
+): NoiseSettings {
+  if (!raw) return { ...DEFAULT_NOISE_SETTINGS }
+  const hasExplicitBands =
+    typeof raw.eqLowDb === "number" ||
+    typeof raw.eqMidDb === "number" ||
+    typeof raw.eqHighDb === "number"
+  const legacyPreset =
+    !hasExplicitBands && raw.voiceTone && raw.voiceTone in EQ_PRESETS
+      ? EQ_PRESETS[raw.voiceTone as EqPresetId]
+      : null
+
+  const { voiceTone: _legacyTone, ...clean } = raw
+  return {
+    ...DEFAULT_NOISE_SETTINGS,
+    ...(legacyPreset
+      ? {
+          eqLowDb: legacyPreset.eqLowDb,
+          eqMidDb: legacyPreset.eqMidDb,
+          eqHighDb: legacyPreset.eqHighDb,
+        }
+      : {}),
+    ...clean,
+  }
 }
 
 export type ProfileSnapshot = {

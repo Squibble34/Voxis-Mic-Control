@@ -64,29 +64,73 @@ impl NoiseEngine {
     }
 }
 
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum VoiceTone {
-    Natural = 0,
-    Warm = 1,
-    Crisp = 2,
+const EQ_LOW_FREQ_HZ: f32 = 180.0;
+const EQ_MID_FREQ_HZ: f32 = 1000.0;
+const EQ_MID_Q: f32 = 0.7;
+const EQ_HIGH_FREQ_HZ: f32 = 4000.0;
+const EQ_GAIN_MIN_DB: f32 = -20.0;
+const EQ_GAIN_MAX_DB: f32 = 20.0;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct EqSettings {
+    pub enabled: bool,
+    pub low_db: f32,
+    pub mid_db: f32,
+    pub high_db: f32,
 }
 
-impl VoiceTone {
-    pub fn from_u8(val: u8) -> Self {
-        match val {
-            1 => VoiceTone::Warm,
-            2 => VoiceTone::Crisp,
-            _ => VoiceTone::Natural,
+impl Default for EqSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            low_db: 0.0,
+            mid_db: 0.0,
+            high_db: 0.0,
         }
     }
+}
 
-    pub fn from_str(name: &str) -> Self {
-        match name {
-            "warm" => VoiceTone::Warm,
-            "crisp" => VoiceTone::Crisp,
-            _ => VoiceTone::Natural,
+pub fn eq_from_noise_json(noise: &serde_json::Value) -> EqSettings {
+    let has_explicit_bands = noise.get("eqLowDb").is_some()
+        || noise.get("eqMidDb").is_some()
+        || noise.get("eqHighDb").is_some();
+
+    let (default_low, default_mid, default_high) = if has_explicit_bands {
+        (0.0, 0.0, 0.0)
+    } else {
+        // migrate saved settings and older profiles that only stored a voiceTone preset
+        match noise.get("voiceTone").and_then(|v| v.as_str()) {
+            Some("warm") => (3.5, 0.0, 2.0),
+            Some("crisp") => (-2.5, 0.0, 3.5),
+            _ => (0.0, 0.0, 0.0),
         }
+    };
+
+    let enabled = noise
+        .get("eqEnabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let low_db = noise
+        .get("eqLowDb")
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .unwrap_or(default_low);
+    let mid_db = noise
+        .get("eqMidDb")
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .unwrap_or(default_mid);
+    let high_db = noise
+        .get("eqHighDb")
+        .and_then(|v| v.as_f64())
+        .map(|v| v as f32)
+        .unwrap_or(default_high);
+
+    EqSettings {
+        enabled,
+        low_db: low_db.clamp(EQ_GAIN_MIN_DB, EQ_GAIN_MAX_DB),
+        mid_db: mid_db.clamp(EQ_GAIN_MIN_DB, EQ_GAIN_MAX_DB),
+        high_db: high_db.clamp(EQ_GAIN_MIN_DB, EQ_GAIN_MAX_DB),
     }
 }
 
@@ -102,6 +146,18 @@ struct Biquad {
 }
 
 impl Biquad {
+    fn identity() -> Self {
+        Self {
+            b0: 1.0,
+            b1: 0.0,
+            b2: 0.0,
+            a1: 0.0,
+            a2: 0.0,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
     fn new_high_pass(cutoff_hz: f32, sample_rate: f32) -> Self {
         let omega = 2.0 * std::f32::consts::PI * cutoff_hz / sample_rate;
         let cos_w = omega.cos();
@@ -118,38 +174,44 @@ impl Biquad {
         }
     }
 
-    fn new_low_shelf(freq_hz: f32, gain_db: f32, sample_rate: f32) -> Self {
+    // update coefficients in place so dragging eq sliders doesnt clear delay state and click
+    fn set_low_shelf(&mut self, freq_hz: f32, gain_db: f32, sample_rate: f32) {
         let a = 10.0f32.powf(gain_db / 40.0);
         let omega = 2.0 * std::f32::consts::PI * freq_hz / sample_rate;
         let cos_w = omega.cos();
         let two_sqrt_a_alpha = 2.0 * a.sqrt() * (omega.sin() / std::f32::consts::SQRT_2);
         let a0 = (a + 1.0) + (a - 1.0) * cos_w + two_sqrt_a_alpha;
-        Self {
-            b0: (a * ((a + 1.0) - (a - 1.0) * cos_w + two_sqrt_a_alpha)) / a0,
-            b1: (2.0 * a * ((a - 1.0) - (a + 1.0) * cos_w)) / a0,
-            b2: (a * ((a + 1.0) - (a - 1.0) * cos_w - two_sqrt_a_alpha)) / a0,
-            a1: (-2.0 * ((a - 1.0) + (a + 1.0) * cos_w)) / a0,
-            a2: ((a + 1.0) + (a - 1.0) * cos_w - two_sqrt_a_alpha) / a0,
-            z1: 0.0,
-            z2: 0.0,
-        }
+        self.b0 = (a * ((a + 1.0) - (a - 1.0) * cos_w + two_sqrt_a_alpha)) / a0;
+        self.b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cos_w)) / a0;
+        self.b2 = (a * ((a + 1.0) - (a - 1.0) * cos_w - two_sqrt_a_alpha)) / a0;
+        self.a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cos_w)) / a0;
+        self.a2 = ((a + 1.0) + (a - 1.0) * cos_w - two_sqrt_a_alpha) / a0;
     }
 
-    fn new_high_shelf(freq_hz: f32, gain_db: f32, sample_rate: f32) -> Self {
+    fn set_peaking(&mut self, freq_hz: f32, q: f32, gain_db: f32, sample_rate: f32) {
+        let a = 10.0f32.powf(gain_db / 40.0);
+        let omega = 2.0 * std::f32::consts::PI * freq_hz / sample_rate;
+        let cos_w = omega.cos();
+        let alpha = omega.sin() / (2.0 * q);
+        let a0 = 1.0 + alpha / a;
+        self.b0 = (1.0 + alpha * a) / a0;
+        self.b1 = (-2.0 * cos_w) / a0;
+        self.b2 = (1.0 - alpha * a) / a0;
+        self.a1 = (-2.0 * cos_w) / a0;
+        self.a2 = (1.0 - alpha / a) / a0;
+    }
+
+    fn set_high_shelf(&mut self, freq_hz: f32, gain_db: f32, sample_rate: f32) {
         let a = 10.0f32.powf(gain_db / 40.0);
         let omega = 2.0 * std::f32::consts::PI * freq_hz / sample_rate;
         let cos_w = omega.cos();
         let two_sqrt_a_alpha = 2.0 * a.sqrt() * (omega.sin() / std::f32::consts::SQRT_2);
         let a0 = (a + 1.0) - (a - 1.0) * cos_w + two_sqrt_a_alpha;
-        Self {
-            b0: (a * ((a + 1.0) + (a - 1.0) * cos_w + two_sqrt_a_alpha)) / a0,
-            b1: (-2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w)) / a0,
-            b2: (a * ((a + 1.0) + (a - 1.0) * cos_w - two_sqrt_a_alpha)) / a0,
-            a1: (2.0 * ((a - 1.0) - (a + 1.0) * cos_w)) / a0,
-            a2: ((a + 1.0) - (a - 1.0) * cos_w - two_sqrt_a_alpha) / a0,
-            z1: 0.0,
-            z2: 0.0,
-        }
+        self.b0 = (a * ((a + 1.0) + (a - 1.0) * cos_w + two_sqrt_a_alpha)) / a0;
+        self.b1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w)) / a0;
+        self.b2 = (a * ((a + 1.0) + (a - 1.0) * cos_w - two_sqrt_a_alpha)) / a0;
+        self.a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cos_w)) / a0;
+        self.a2 = ((a + 1.0) - (a - 1.0) * cos_w - two_sqrt_a_alpha) / a0;
     }
 
     fn process(&mut self, x: f32) -> f32 {
@@ -194,12 +256,14 @@ struct CaptureFilter {
     applied_atten_lim: f32,
     applied_pf_beta: f32,
     active_high_pass: bool,
-    active_tone: VoiceTone,
+    active_eq_enabled: bool,
+    applied_eq_low: f32,
+    applied_eq_mid: f32,
+    applied_eq_high: f32,
     hp_filter: Biquad,
-    warm_low: Biquad,
-    warm_high: Biquad,
-    crisp_low: Biquad,
-    crisp_high: Biquad,
+    eq_low_filter: Biquad,
+    eq_mid_filter: Biquad,
+    eq_high_filter: Biquad,
     gate_envelope: f32,
     gate_gain: f32,
     gate_hold_samples: usize,
@@ -247,12 +311,14 @@ impl CaptureFilter {
             applied_atten_lim: atten_lim,
             applied_pf_beta: pf_beta,
             active_high_pass: false,
-            active_tone: VoiceTone::Natural,
+            active_eq_enabled: false,
+            applied_eq_low: 0.0,
+            applied_eq_mid: 0.0,
+            applied_eq_high: 0.0,
             hp_filter: Biquad::new_high_pass(80.0, rate),
-            warm_low: Biquad::new_low_shelf(160.0, 3.5, rate),
-            warm_high: Biquad::new_high_shelf(3500.0, 2.0, rate),
-            crisp_low: Biquad::new_low_shelf(180.0, -2.5, rate),
-            crisp_high: Biquad::new_high_shelf(4000.0, 3.5, rate),
+            eq_low_filter: Biquad::identity(),
+            eq_mid_filter: Biquad::identity(),
+            eq_high_filter: Biquad::identity(),
             gate_envelope: 0.0,
             gate_gain: 1.0,
             gate_hold_samples: 0,
@@ -281,7 +347,7 @@ impl CaptureFilter {
         atten_lim: f32,
         pf_beta: f32,
         high_pass: bool,
-        tone: VoiceTone,
+        eq: EqSettings,
         gate_enabled: bool,
         gate_threshold: f32,
         compressor_enabled: bool,
@@ -316,12 +382,36 @@ impl CaptureFilter {
             self.hp_filter.reset();
             self.active_high_pass = high_pass;
         }
-        if tone != self.active_tone {
-            self.warm_low.reset();
-            self.warm_high.reset();
-            self.crisp_low.reset();
-            self.crisp_high.reset();
-            self.active_tone = tone;
+        if eq.enabled != self.active_eq_enabled {
+            self.eq_low_filter.reset();
+            self.eq_mid_filter.reset();
+            self.eq_high_filter.reset();
+            self.active_eq_enabled = eq.enabled;
+        }
+        let rate = OUTPUT_RATE_HZ as f32;
+        if (eq.low_db - self.applied_eq_low).abs() > 0.01 {
+            if eq.low_db.abs() < 0.01 {
+                self.eq_low_filter.reset();
+            } else {
+                self.eq_low_filter.set_low_shelf(EQ_LOW_FREQ_HZ, eq.low_db, rate);
+            }
+            self.applied_eq_low = eq.low_db;
+        }
+        if (eq.mid_db - self.applied_eq_mid).abs() > 0.01 {
+            if eq.mid_db.abs() < 0.01 {
+                self.eq_mid_filter.reset();
+            } else {
+                self.eq_mid_filter.set_peaking(EQ_MID_FREQ_HZ, EQ_MID_Q, eq.mid_db, rate);
+            }
+            self.applied_eq_mid = eq.mid_db;
+        }
+        if (eq.high_db - self.applied_eq_high).abs() > 0.01 {
+            if eq.high_db.abs() < 0.01 {
+                self.eq_high_filter.reset();
+            } else {
+                self.eq_high_filter.set_high_shelf(EQ_HIGH_FREQ_HZ, eq.high_db, rate);
+            }
+            self.applied_eq_high = eq.high_db;
         }
         if let Some(df) = self.deep_filter.as_mut() {
             if (atten_lim - self.applied_atten_lim).abs() > 0.05 {
@@ -361,22 +451,6 @@ impl CaptureFilter {
             self.last_mono = mono;
         }
 
-        if self.active_tone != VoiceTone::Natural {
-            for sample in &mut self.staged_samples {
-                *sample = match self.active_tone {
-                    VoiceTone::Natural => *sample,
-                    VoiceTone::Warm => {
-                        let s = self.warm_low.process(*sample);
-                        self.warm_high.process(s)
-                    }
-                    VoiceTone::Crisp => {
-                        let s = self.crisp_low.process(*sample);
-                        self.crisp_high.process(s)
-                    }
-                };
-            }
-        }
-
         if gate_enabled {
             let hold_max = (0.14 * OUTPUT_RATE_HZ) as usize;
             let eff_gain = gain.max(0.1);
@@ -401,6 +475,26 @@ impl CaptureFilter {
         } else {
             self.gate_gain = 1.0;
             self.gate_hold_samples = 0;
+        }
+
+        // run eq after the noise gate so large boosts dont push room floor past the gate threshold
+        let low_active = self.applied_eq_low.abs() >= 0.01;
+        let mid_active = self.applied_eq_mid.abs() >= 0.01;
+        let high_active = self.applied_eq_high.abs() >= 0.01;
+        if self.active_eq_enabled && (low_active || mid_active || high_active) {
+            for sample in &mut self.staged_samples {
+                let mut shaped = *sample;
+                if low_active {
+                    shaped = self.eq_low_filter.process(shaped);
+                }
+                if mid_active {
+                    shaped = self.eq_mid_filter.process(shaped);
+                }
+                if high_active {
+                    shaped = self.eq_high_filter.process(shaped);
+                }
+                *sample = shaped;
+            }
         }
 
         if compressor_enabled {
@@ -532,7 +626,10 @@ pub struct MicFeed {
     pf_beta_bits: AtomicU32,
     auto_default_mic: AtomicBool,
     high_pass_enabled: AtomicBool,
-    voice_tone: AtomicU8,
+    eq_enabled: AtomicBool,
+    eq_low_db_bits: AtomicU32,
+    eq_mid_db_bits: AtomicU32,
+    eq_high_db_bits: AtomicU32,
     noise_gate_enabled: AtomicBool,
     noise_gate_threshold_bits: AtomicU32,
     compressor_enabled: AtomicBool,
@@ -567,7 +664,10 @@ impl MicFeed {
             pf_beta_bits: AtomicU32::new(0.0f32.to_bits()),
             auto_default_mic: AtomicBool::new(true),
             high_pass_enabled: AtomicBool::new(false),
-            voice_tone: AtomicU8::new(VoiceTone::Natural as u8),
+            eq_enabled: AtomicBool::new(true),
+            eq_low_db_bits: AtomicU32::new(0.0f32.to_bits()),
+            eq_mid_db_bits: AtomicU32::new(0.0f32.to_bits()),
+            eq_high_db_bits: AtomicU32::new(0.0f32.to_bits()),
             noise_gate_enabled: AtomicBool::new(false),
             noise_gate_threshold_bits: AtomicU32::new(0.06f32.to_bits()),
             compressor_enabled: AtomicBool::new(false),
@@ -649,12 +749,29 @@ impl MicFeed {
         self.high_pass_enabled.load(Ordering::Relaxed)
     }
 
-    pub fn set_voice_tone(&self, tone: VoiceTone) {
-        self.voice_tone.store(tone as u8, Ordering::Relaxed);
+    pub fn set_eq_settings(&self, eq: EqSettings) {
+        self.eq_enabled.store(eq.enabled, Ordering::Relaxed);
+        self.eq_low_db_bits.store(
+            eq.low_db.clamp(EQ_GAIN_MIN_DB, EQ_GAIN_MAX_DB).to_bits(),
+            Ordering::Relaxed,
+        );
+        self.eq_mid_db_bits.store(
+            eq.mid_db.clamp(EQ_GAIN_MIN_DB, EQ_GAIN_MAX_DB).to_bits(),
+            Ordering::Relaxed,
+        );
+        self.eq_high_db_bits.store(
+            eq.high_db.clamp(EQ_GAIN_MIN_DB, EQ_GAIN_MAX_DB).to_bits(),
+            Ordering::Relaxed,
+        );
     }
 
-    pub fn voice_tone(&self) -> VoiceTone {
-        VoiceTone::from_u8(self.voice_tone.load(Ordering::Relaxed))
+    pub fn eq_settings(&self) -> EqSettings {
+        EqSettings {
+            enabled: self.eq_enabled.load(Ordering::Relaxed),
+            low_db: f32::from_bits(self.eq_low_db_bits.load(Ordering::Relaxed)),
+            mid_db: f32::from_bits(self.eq_mid_db_bits.load(Ordering::Relaxed)),
+            high_db: f32::from_bits(self.eq_high_db_bits.load(Ordering::Relaxed)),
+        }
     }
 
     pub fn set_noise_gate_enabled(&self, enabled: bool) {
@@ -1062,7 +1179,7 @@ fn open_stream(
                     feed.atten_lim_db(),
                     feed.post_filter_beta(),
                     feed.high_pass_enabled(),
-                    feed.voice_tone(),
+                    feed.eq_settings(),
                     feed.noise_gate_enabled(),
                     feed.noise_gate_threshold(),
                     feed.compressor_enabled(),
@@ -1087,7 +1204,7 @@ fn open_stream(
                     feed.atten_lim_db(),
                     feed.post_filter_beta(),
                     feed.high_pass_enabled(),
-                    feed.voice_tone(),
+                    feed.eq_settings(),
                     feed.noise_gate_enabled(),
                     feed.noise_gate_threshold(),
                     feed.compressor_enabled(),

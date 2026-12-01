@@ -33,6 +33,7 @@ import {
   DEFAULT_SYSTEM_SETTINGS,
   DEFAULT_WINDOWS_SETTINGS,
   getContrastForeground,
+  normalizeNoiseSettings,
   THEME_PRIMARY_HEX,
   type AppearanceSettings,
   type KeybindsSettings,
@@ -41,7 +42,6 @@ import {
   type ProfileSnapshot,
   type ProfilesConfig,
   type SystemSettings,
-  type VoiceToneId,
   type WindowsSettings,
 } from "@/lib/settings-types"
 import { useWindowSizeSync } from "@/lib/use-window-size-sync"
@@ -151,6 +151,9 @@ export function AppWindow() {
     DEFAULT_WINDOWS_SETTINGS.rememberWindowPosition,
   )
   const [alwaysOnTop, setAlwaysOnTop] = React.useState(DEFAULT_WINDOWS_SETTINGS.alwaysOnTop)
+  const [startupMicState, setStartupMicState] = React.useState(
+    DEFAULT_WINDOWS_SETTINGS.startupMicState,
+  )
 
   function updateWindowsSettings(patch: Partial<WindowsSettings>) {
     if (patch.launchAtStartup !== undefined) setLaunchAtStartup(patch.launchAtStartup)
@@ -159,6 +162,7 @@ export function AppWindow() {
     if (patch.minimizeToTrayOnClose !== undefined) setMinimizeToTrayOnClose(patch.minimizeToTrayOnClose)
     if (patch.rememberWindowPosition !== undefined) setRememberWindowPosition(patch.rememberWindowPosition)
     if (patch.alwaysOnTop !== undefined) setAlwaysOnTop(patch.alwaysOnTop)
+    if (patch.startupMicState !== undefined) setStartupMicState(patch.startupMicState)
   }
 
   const [noiseEngine, setNoiseEngine] = React.useState<NoiseEngineId>(DEFAULT_NOISE_SETTINGS.engine)
@@ -171,7 +175,10 @@ export function AppWindow() {
   const [highPassEnabled, setHighPassEnabled] = React.useState(
     DEFAULT_NOISE_SETTINGS.highPassEnabled,
   )
-  const [voiceTone, setVoiceTone] = React.useState<VoiceToneId>(DEFAULT_NOISE_SETTINGS.voiceTone)
+  const [eqEnabled, setEqEnabled] = React.useState(DEFAULT_NOISE_SETTINGS.eqEnabled)
+  const [eqLowDb, setEqLowDb] = React.useState(DEFAULT_NOISE_SETTINGS.eqLowDb)
+  const [eqMidDb, setEqMidDb] = React.useState(DEFAULT_NOISE_SETTINGS.eqMidDb)
+  const [eqHighDb, setEqHighDb] = React.useState(DEFAULT_NOISE_SETTINGS.eqHighDb)
   const [noiseGateEnabled, setNoiseGateEnabled] = React.useState(
     DEFAULT_NOISE_SETTINGS.noiseGateEnabled,
   )
@@ -191,7 +198,10 @@ export function AppWindow() {
     if (patch.autoSetDefaultMic !== undefined) setAutoSetDefaultMic(patch.autoSetDefaultMic)
     if (patch.volumeBoostEnabled !== undefined) setVolumeBoostEnabled(patch.volumeBoostEnabled)
     if (patch.highPassEnabled !== undefined) setHighPassEnabled(patch.highPassEnabled)
-    if (patch.voiceTone !== undefined) setVoiceTone(patch.voiceTone)
+    if (patch.eqEnabled !== undefined) setEqEnabled(patch.eqEnabled)
+    if (patch.eqLowDb !== undefined) setEqLowDb(patch.eqLowDb)
+    if (patch.eqMidDb !== undefined) setEqMidDb(patch.eqMidDb)
+    if (patch.eqHighDb !== undefined) setEqHighDb(patch.eqHighDb)
     if (patch.noiseGateEnabled !== undefined) setNoiseGateEnabled(patch.noiseGateEnabled)
     if (patch.noiseGateThreshold !== undefined) setNoiseGateThreshold(patch.noiseGateThreshold)
     if (patch.compressorEnabled !== undefined) setCompressorEnabled(patch.compressorEnabled)
@@ -414,7 +424,7 @@ export function AppWindow() {
         if (snap.appearanceSettings) updateAppearanceSettings(snap.appearanceSettings)
         if (snap.keybindsSettings) updateKeybindsSettings(snap.keybindsSettings)
         if (snap.windowsSettings) updateWindowsSettings(snap.windowsSettings)
-        if (snap.noiseSettings) updateNoiseSettings(snap.noiseSettings)
+        if (snap.noiseSettings) updateNoiseSettings(normalizeNoiseSettings(snap.noiseSettings))
         if (typeof snap.softwareGain === "number") {
           setVolume(Math.round(snap.softwareGain * 100))
           storeRef.current?.set("softwareGain", snap.softwareGain)
@@ -478,15 +488,19 @@ export function AppWindow() {
         setMinimizeToTrayOnClose(windows.minimizeToTrayOnClose)
         setRememberWindowPosition(windows.rememberWindowPosition)
         setAlwaysOnTop(windows.alwaysOnTop)
+        setStartupMicState(windows.startupMicState)
 
-        const noise = { ...DEFAULT_NOISE_SETTINGS, ...savedNoiseSettings }
+        const noise = normalizeNoiseSettings(savedNoiseSettings)
         setNoiseEngine(noise.engine)
         setAttenLimDb(noise.attenLimDb)
         setPostFilterBeta(noise.postFilterBeta)
         setAutoSetDefaultMic(noise.autoSetDefaultMic)
         setVolumeBoostEnabled(noise.volumeBoostEnabled)
         setHighPassEnabled(noise.highPassEnabled)
-        setVoiceTone(noise.voiceTone)
+        setEqEnabled(noise.eqEnabled)
+        setEqLowDb(noise.eqLowDb)
+        setEqMidDb(noise.eqMidDb)
+        setEqHighDb(noise.eqHighDb)
         setNoiseGateEnabled(noise.noiseGateEnabled)
         setNoiseGateThreshold(noise.noiseGateThreshold)
         setCompressorEnabled(noise.compressorEnabled)
@@ -553,6 +567,7 @@ export function AppWindow() {
       minimizeToTrayOnClose,
       rememberWindowPosition,
       alwaysOnTop,
+      startupMicState,
     }
     storeRef.current?.set("windowsSettings", windows)
     storeRef.current?.save().catch(console.error)
@@ -564,6 +579,7 @@ export function AppWindow() {
     minimizeToTrayOnClose,
     rememberWindowPosition,
     alwaysOnTop,
+    startupMicState,
   ])
 
   React.useEffect(() => {
@@ -575,7 +591,10 @@ export function AppWindow() {
       autoSetDefaultMic,
       volumeBoostEnabled,
       highPassEnabled,
-      voiceTone,
+      eqEnabled,
+      eqLowDb,
+      eqMidDb,
+      eqHighDb,
       noiseGateEnabled,
       noiseGateThreshold,
       compressorEnabled,
@@ -587,7 +606,12 @@ export function AppWindow() {
     invoke("set_noise_post_filter", { beta: postFilterBeta }).catch(console.error)
     invoke("set_auto_default_mic", { enabled: autoSetDefaultMic }).catch(console.error)
     invoke("set_high_pass_enabled", { enabled: highPassEnabled }).catch(console.error)
-    invoke("set_voice_tone", { tone: voiceTone }).catch(console.error)
+    invoke("set_eq_settings", {
+      enabled: eqEnabled,
+      lowDb: eqLowDb,
+      midDb: eqMidDb,
+      highDb: eqHighDb,
+    }).catch(console.error)
     invoke("set_noise_gate_enabled", { enabled: noiseGateEnabled }).catch(console.error)
     invoke("set_noise_gate_threshold", { threshold: noiseGateThreshold / 100.0 }).catch(console.error)
     invoke("set_compressor_enabled", { enabled: compressorEnabled }).catch(console.error)
@@ -599,7 +623,10 @@ export function AppWindow() {
     autoSetDefaultMic,
     volumeBoostEnabled,
     highPassEnabled,
-    voiceTone,
+    eqEnabled,
+    eqLowDb,
+    eqMidDb,
+    eqHighDb,
     noiseGateEnabled,
     noiseGateThreshold,
     compressorEnabled,
@@ -1105,6 +1132,7 @@ export function AppWindow() {
                 minimizeToTrayOnClose,
                 rememberWindowPosition,
                 alwaysOnTop,
+                startupMicState,
               }}
               onWindowsSettingsChange={updateWindowsSettings}
               noiseSettings={{
@@ -1114,7 +1142,10 @@ export function AppWindow() {
                 autoSetDefaultMic,
                 volumeBoostEnabled,
                 highPassEnabled,
-                voiceTone,
+                eqEnabled,
+                eqLowDb,
+                eqMidDb,
+                eqHighDb,
                 noiseGateEnabled,
                 noiseGateThreshold,
                 compressorEnabled,

@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { invoke } from "@tauri-apps/api/core"
+import { Slider as SliderPrimitive } from "@base-ui/react/slider"
 import { Pencil, RotateCcw, X } from "lucide-react"
 import type { ChangelogEntry } from "@/lib/changelog"
 
@@ -90,7 +91,7 @@ export function ToggleRow({
 }: {
   label: string
   labelSuffix?: React.ReactNode
-  hint: string
+  hint?: string
   checked?: boolean
   defaultChecked?: boolean
   onCheckedChange?: (checked: boolean) => void
@@ -107,7 +108,7 @@ export function ToggleRow({
           {label}
           {labelSuffix}
         </label>
-        <span className="text-xs leading-relaxed text-muted-foreground">{hint}</span>
+        {hint && <span className="text-xs leading-relaxed text-muted-foreground">{hint}</span>}
       </div>
       <Switch
         id={id}
@@ -263,6 +264,95 @@ export function SliderRow({
         disabled={disabled}
         onValueChange={(next) => onValueChange?.(Array.isArray(next) ? next[0] : next)}
       />
+    </div>
+  )
+}
+
+const EQ_MIN_DB = -20
+const EQ_MAX_DB = 20
+
+function formatEqDb(value: number): string {
+  const normalized = Math.abs(value) < 0.05 ? 0 : value
+  const sign = normalized > 0 ? "+" : ""
+  return `${sign}${normalized.toFixed(1)} dB`
+}
+
+export function EqBandSlider({
+  label,
+  freqLabel,
+  value,
+  onValueChange,
+  disabled,
+}: {
+  label: string
+  freqLabel: string
+  value: number
+  onValueChange: (value: number) => void
+  disabled?: boolean
+}) {
+  const clamped = Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, value))
+  const percentFromCenter = (Math.abs(clamped) / EQ_MAX_DB) * 50
+  const fillLeft = clamped >= 0 ? 50 : 50 - percentFromCenter
+
+  return (
+    <div
+      className={cn("group/row flex flex-col gap-2", disabled && "opacity-50")}
+      onDoubleClick={() => {
+        if (!disabled) onValueChange(0)
+      }}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-baseline gap-1.5">
+          <span className="text-[13px] font-medium text-foreground transition-colors duration-200 group-hover/row:text-primary">
+            {label}
+          </span>
+          <span className="font-mono text-[11px] text-muted-foreground/80">
+            {freqLabel}
+          </span>
+        </div>
+        <span
+          title="Double-click to reset band to 0.0 dB"
+          className={cn(
+            "w-[8ch] shrink-0 rounded-md bg-muted/60 px-2 py-0.5 text-right font-mono text-xs font-medium tabular-nums select-none",
+            Math.abs(clamped) < 0.05 ? "text-muted-foreground" : "text-foreground",
+          )}
+        >
+          {formatEqDb(clamped)}
+        </span>
+      </div>
+      <SliderPrimitive.Root
+        value={clamped}
+        min={EQ_MIN_DB}
+        max={EQ_MAX_DB}
+        step={0.5}
+        disabled={disabled}
+        thumbAlignment="edge"
+        onValueChange={(next) => onValueChange(Array.isArray(next) ? next[0] : next)}
+        className="w-full"
+      >
+        <SliderPrimitive.Control className="relative flex w-full touch-none items-center py-1 select-none data-disabled:opacity-50">
+          <SliderPrimitive.Track className="relative h-1 w-full grow overflow-hidden rounded-full bg-muted select-none">
+            <span
+              aria-hidden
+              className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-px -translate-x-1/2 bg-border"
+            />
+            {percentFromCenter > 0 && (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute top-0 bottom-0 bg-primary"
+                style={{
+                  left: `${fillLeft}%`,
+                  width: `${percentFromCenter}%`,
+                }}
+              />
+            )}
+          </SliderPrimitive.Track>
+          <SliderPrimitive.Thumb
+            aria-label={`${label} band (${freqLabel})`}
+            className="relative block size-3 shrink-0 rounded-full border border-ring bg-white ring-ring/50 transition-[color,box-shadow] select-none after:absolute after:-inset-2 hover:ring-3 focus-visible:ring-3 focus-visible:outline-hidden active:ring-3 disabled:pointer-events-none disabled:opacity-50"
+          />
+        </SliderPrimitive.Control>
+      </SliderPrimitive.Root>
     </div>
   )
 }

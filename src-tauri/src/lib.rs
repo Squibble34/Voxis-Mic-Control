@@ -24,6 +24,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Emitter;
 use tauri::Manager;
+use tauri_plugin_store::StoreExt;
 use windows::core::{w, PWSTR};
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::RemoteDesktop::{
@@ -219,6 +220,22 @@ pub fn apply_mute_change(app: &tauri::AppHandle, muted: bool) {
 
     cue::play_if_enabled(muted);
     let _ = app.emit("mute-changed", serde_json::json!({ "muted": muted }));
+
+    if let Some(store) = app.get_store("settings.json") {
+        // keep the plugin store cache in sync so later frontend saves dont wipe lastMuted
+        store.set("lastMuted", serde_json::json!(muted));
+    }
+    let app_for_persist = app.clone();
+    std::thread::spawn(move || {
+        update_settings_json(&app_for_persist, |json| {
+            let current_muted = app_for_persist
+                .state::<std::sync::Arc<mic::MicFeed>>()
+                .is_muted();
+            if let Some(root) = json.as_object_mut() {
+                root.insert("lastMuted".to_string(), serde_json::json!(current_muted));
+            }
+        });
+    });
 }
 
 #[tauri::command]
@@ -317,8 +334,19 @@ fn set_high_pass_enabled(enabled: bool, feed: tauri::State<std::sync::Arc<mic::M
 }
 
 #[tauri::command]
-fn set_voice_tone(tone: String, feed: tauri::State<std::sync::Arc<mic::MicFeed>>) {
-    feed.set_voice_tone(mic::VoiceTone::from_str(&tone));
+fn set_eq_settings(
+    enabled: bool,
+    low_db: f32,
+    mid_db: f32,
+    high_db: f32,
+    feed: tauri::State<std::sync::Arc<mic::MicFeed>>,
+) {
+    feed.set_eq_settings(mic::EqSettings {
+        enabled,
+        low_db,
+        mid_db,
+        high_db,
+    });
 }
 
 #[tauri::command]
@@ -879,9 +907,7 @@ fn apply_saved_settings(
         if let Some(hp) = noise.get("highPassEnabled").and_then(|v| v.as_bool()) {
             feed.set_high_pass_enabled(hp);
         }
-        if let Some(tone) = noise.get("voiceTone").and_then(|v| v.as_str()) {
-            feed.set_voice_tone(mic::VoiceTone::from_str(tone));
-        }
+        feed.set_eq_settings(mic::eq_from_noise_json(noise));
         if let Some(gate_en) = noise.get("noiseGateEnabled").and_then(|v| v.as_bool()) {
             feed.set_noise_gate_enabled(gate_en);
         }
@@ -944,6 +970,25 @@ fn apply_saved_settings(
             hotkey_config = parsed;
         }
     }
+
+    let ptt_active = hotkey_config.hotkeys_enabled && hotkey_config.hotkey_mode == "push-to-talk";
+    let initial_muted = if ptt_active {
+        true
+    } else {
+        match json
+            .get("windowsSettings")
+            .and_then(|w| w.get("startupMicState"))
+            .and_then(|v| v.as_str())
+        {
+            Some("unmuted") => false,
+            Some("last") => json
+                .get("lastMuted")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            _ => true,
+        }
+    };
+    feed.set_muted(initial_muted);
 
     (initial_accent, hotkey_config, devices)
 }
@@ -1245,7 +1290,7 @@ pub fn run() {
             set_noise_post_filter,
             set_auto_default_mic,
             set_high_pass_enabled,
-            set_voice_tone,
+            set_eq_settings,
             set_noise_gate_enabled,
             set_noise_gate_threshold,
             set_compressor_enabled,

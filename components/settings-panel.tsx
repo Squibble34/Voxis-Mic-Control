@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { AppWindow, AudioWaveform, Info, Keyboard, Layers, Palette, Sparkles } from "lucide-react"
+import { AppWindow, AudioWaveform, Info, Keyboard, Layers, Palette, RotateCcw, Sparkles } from "lucide-react"
 import { invoke } from "@tauri-apps/api/core"
 import { getVersion } from "@tauri-apps/api/app"
 import { CHANGELOG } from "@/lib/changelog"
@@ -15,14 +15,15 @@ import {
   DEFAULT_NOISE_SETTINGS,
   DEFAULT_SYSTEM_SETTINGS,
   DEFAULT_WINDOWS_SETTINGS,
+  EQ_PRESETS,
   THEME_PRIMARY_HEX,
   type AppearanceSettings,
+  type EqPresetId,
   type KeybindsSettings,
   type NoiseEngineId,
   type NoiseSettings,
   type ProfilesConfig,
   type SystemSettings,
-  type VoiceToneId,
   type WindowsSettings,
 } from "@/lib/settings-types"
 
@@ -34,6 +35,7 @@ import {
   AccentColorRow,
   ActionRow,
   ChangelogList,
+  EqBandSlider,
   HotkeyRow,
   ResetAllRow,
   SegmentedRow,
@@ -74,16 +76,32 @@ const NOISE_ENGINE_OPTIONS = [
   { value: "deepfilternet", label: "DeepFilterNet" },
 ]
 
-const VOICE_TONE_OPTIONS = [
-  { value: "natural", label: "Natural" },
-  { value: "warm", label: "Warm" },
-  { value: "crisp", label: "Crisp" },
-]
+const EQ_PRESET_IDS: EqPresetId[] = ["natural", "warm", "crisp"]
+
+function matchingEqPreset(noise: NoiseSettings): EqPresetId | null {
+  for (const id of EQ_PRESET_IDS) {
+    const preset = EQ_PRESETS[id]
+    if (
+      Math.abs(noise.eqLowDb - preset.eqLowDb) < 0.05 &&
+      Math.abs(noise.eqMidDb - preset.eqMidDb) < 0.05 &&
+      Math.abs(noise.eqHighDb - preset.eqHighDb) < 0.05
+    ) {
+      return id
+    }
+  }
+  return null
+}
 
 const STARTUP_STATE_OPTIONS = [
   { value: "tray", label: "Hidden in tray" },
   { value: "visible", label: "Visible" },
   { value: "minimized", label: "Visible, minimized" },
+]
+
+const STARTUP_MIC_STATE_OPTIONS = [
+  { value: "muted", label: "Muted" },
+  { value: "unmuted", label: "Unmuted" },
+  { value: "last", label: "Last state" },
 ]
 
 const THEME_OPTIONS = [
@@ -557,9 +575,109 @@ export function SettingsPanel({
             />
           </SettingsGroup>
 
+          {(() => {
+            const activePreset = matchingEqPreset(noiseSettings)
+            const eqIsFlat =
+              Math.abs(noiseSettings.eqLowDb) < 0.05 &&
+              Math.abs(noiseSettings.eqMidDb) < 0.05 &&
+              Math.abs(noiseSettings.eqHighDb) < 0.05
+            const eqDisabled = !noiseSettings.eqEnabled
+            return (
+              <SettingsGroup
+                title="Equalizer"
+                description="Shape low, mid, and high frequencies or use a preset. Double click any band to reset it."
+              >
+                <ToggleRow
+                  label="Enable equalizer"
+                  checked={noiseSettings.eqEnabled}
+                  onCheckedChange={(checked) =>
+                    onNoiseSettingsChange({ eqEnabled: checked })
+                  }
+                />
+                <Separator />
+                <div className={cn("flex flex-col gap-2", eqDisabled && "opacity-50")}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-medium text-foreground">Presets</span>
+                    <div className="flex items-center gap-2">
+                      {activePreset === null && (
+                        <span className="rounded bg-muted/70 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                          Custom
+                        </span>
+                      )}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={eqDisabled || eqIsFlat}
+                        onClick={() =>
+                          onNoiseSettingsChange({ eqLowDb: 0, eqMidDb: 0, eqHighDb: 0 })
+                        }
+                        className="h-6 gap-1 px-2 text-[11px]"
+                      >
+                        <RotateCcw className="size-3" />
+                        Reset
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="flex gap-1.5">
+                    {EQ_PRESET_IDS.map((presetId) => {
+                      const preset = EQ_PRESETS[presetId]
+                      const isActive = activePreset === presetId
+                      return (
+                        <button
+                          key={presetId}
+                          type="button"
+                          disabled={eqDisabled}
+                          aria-pressed={isActive}
+                          onClick={() =>
+                            onNoiseSettingsChange({
+                              eqLowDb: preset.eqLowDb,
+                              eqMidDb: preset.eqMidDb,
+                              eqHighDb: preset.eqHighDb,
+                            })
+                          }
+                          className={cn(
+                            "flex-1 rounded-md border px-2 py-1 text-[12px] font-medium transition-colors duration-200 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                            isActive
+                              ? "border-primary/35 bg-primary/12 text-primary"
+                              : "border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground",
+                            eqDisabled && "cursor-not-allowed",
+                          )}
+                        >
+                          {preset.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+                <Separator />
+                <EqBandSlider
+                  label="Low"
+                  freqLabel="180 Hz"
+                  value={noiseSettings.eqLowDb}
+                  onValueChange={(value) => onNoiseSettingsChange({ eqLowDb: value })}
+                  disabled={eqDisabled}
+                />
+                <EqBandSlider
+                  label="Mid"
+                  freqLabel="1 kHz"
+                  value={noiseSettings.eqMidDb}
+                  onValueChange={(value) => onNoiseSettingsChange({ eqMidDb: value })}
+                  disabled={eqDisabled}
+                />
+                <EqBandSlider
+                  label="High"
+                  freqLabel="4 kHz"
+                  value={noiseSettings.eqHighDb}
+                  onValueChange={(value) => onNoiseSettingsChange({ eqHighDb: value })}
+                  disabled={eqDisabled}
+                />
+              </SettingsGroup>
+            )
+          })()}
+
           <SettingsGroup
             title="Voice shaping & gain"
-            description="Filter low end rumble, edit voice tone and volume."
+            description="Filter low end rumble, level dynamics, and expand volume range."
           >
             <ToggleRow
               label="Background/Rumble filter (80 Hz)"
@@ -568,16 +686,6 @@ export function SettingsPanel({
               onCheckedChange={(checked) =>
                 onNoiseSettingsChange({ highPassEnabled: checked })
               }
-            />
-            <Separator />
-            <SegmentedRow
-              label="Voice tone"
-              hint="Warm adds broadcast body; Crisp adds upper presence so your voice cuts through better."
-              value={noiseSettings.voiceTone}
-              onValueChange={(value) =>
-                onNoiseSettingsChange({ voiceTone: value as VoiceToneId })
-              }
-              options={VOICE_TONE_OPTIONS}
             />
             <Separator />
             <ToggleRow
@@ -656,8 +764,20 @@ export function SettingsPanel({
 
               <SettingsGroup
                 title="App behavior"
-                description="General window behavior, outside of startup."
+                description="General app and window behavior, outside of Windows startup."
               >
+                <SegmentedRow
+                  label="Mic on launch"
+                  hint="Whether the mic starts muted, unmuted, or restoring the last state when Voxis opens."
+                  value={windowsSettings.startupMicState}
+                  onValueChange={(value) =>
+                    onWindowsSettingsChange({
+                      startupMicState: value as WindowsSettings["startupMicState"],
+                    })
+                  }
+                  options={STARTUP_MIC_STATE_OPTIONS}
+                />
+                <Separator />
                 <ToggleRow
                   label="Minimize to tray"
                   hint="Pressing the close button hides the window instead of quitting."

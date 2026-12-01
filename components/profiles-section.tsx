@@ -20,6 +20,7 @@ import {
   DEFAULT_NOISE_SETTINGS,
   DEFAULT_SYSTEM_SETTINGS,
   DEFAULT_WINDOWS_SETTINGS,
+  normalizeNoiseSettings,
   type ProfileRule,
   type ProfileSnapshot,
   type ProfilesConfig,
@@ -79,10 +80,9 @@ function normalizeImportedSnapshot(raw: unknown): ProfileSnapshot | null {
       ...DEFAULT_WINDOWS_SETTINGS,
       ...((obj.windowsSettings as object) ?? {}),
     },
-    noiseSettings: {
-      ...DEFAULT_NOISE_SETTINGS,
-      ...((obj.noiseSettings as object) ?? {}),
-    },
+    noiseSettings: normalizeNoiseSettings(
+      (obj.noiseSettings as Record<string, unknown> | undefined) ?? null,
+    ),
     softwareGain: typeof obj.softwareGain === "number" ? obj.softwareGain : 1,
   }
 }

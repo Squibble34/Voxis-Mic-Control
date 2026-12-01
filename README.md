@@ -9,7 +9,7 @@ A lightweight Windows microphone control utility and virtual microphone powered 
 
 - **Virtual USB Microphone (`Voxis Microphone`)** - Emulates a hardware-level USB Audio Class microphone via [usbip-win2](https://github.com/vadimgrn/usbip-win2) with automatic driver setup, self-healing auto-attach, and automatic assignment as the Windows default recording device
 - **AI Noise Suppression** - Switch between `Off`, `RNNoise` (low CPU usage neural denoiser), and `DeepFilterNet` (deep learning voice isolation, higher CPU usage)
-- **Voice Processing & DSP** - Adjustable noise gate with a live meter marker, voice compressor/auto leveler, `Natural` / `Warm` / `Crisp` voice tone EQ presets, 80 Hz low cut rumble filter, and optional 200% software volume boost with a soft knee limiter
+- **Voice Processing & DSP** - Adjustable noise gate with a live meter marker, 3-band equalizer (`Low`, `Mid`, `High`) with `Natural` / `Warm` / `Crisp` presets, voice compressor/auto leveler, 80 Hz low cut rumble filter, and optional 200% software volume boost with a soft knee limiter
 - **Live Sidetone (`Listen`)** - Hear your processed microphone output in real time while tuning your gate, EQ, or suppression mode
 - **Global Hotkeys** - Global mute/unmute shortcut (toggle or push-to-talk) and a shortcut to bring the app to the front from anywhere
 - **Smart Alerts & Auto-Mute** - On-screen popup indicator when mute state changes, automatic mute after a period of inactivity, and a visual warning when you start talking while muted
